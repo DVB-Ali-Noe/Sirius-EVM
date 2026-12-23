@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { encryptDatasetForRunner } from "./ingress-client";
-import { datasetIngressPublicKey, decryptDatasetIngress } from "./ingress";
+import { mlkemKeyPair } from "@/lib/crypto/hybrid-kem";
+import { encryptDatasetForRunner, quantumSafeUploads } from "./ingress-client";
+import { datasetIngressKeyFingerprint, datasetIngressMlkemFingerprint, datasetIngressPublicKey, decryptDatasetIngress } from "./ingress";
 import { sealDatasetEnvelope } from "./core";
 import { MAX_DATASET_BYTES } from "./contract";
 import { trainingClockSource } from "./train";
@@ -151,4 +152,60 @@ test("un alias utilise la clé du domaine canonique de son build, jamais celle d
     if (previousLocation) Object.defineProperty(globalThis, "location", previousLocation);
     else Reflect.deleteProperty(globalThis, "location");
   }
+});
+
+/** Enveloppe d'un site qui ne connaît que P-256 : la clé ML-KEM n'est pas transmise. */
+const classicalKey = () => {
+  const { mlkemPublicKey: _omitted, ...key } = datasetIngressPublicKey();
+  void _omitted;
+  return key;
+};
+
+test("l'enclave hybride produit une enveloppe v2 et ouvre encore la v1", async () => {
+  const content = new TextEncoder().encode("a,b\n1,2\n");
+  const hybrid = await encryptDatasetForRunner(content.buffer, "dataset-1", datasetIngressPublicKey());
+  assert.equal(hybrid.version, 2);
+  assert.deepEqual(decryptDatasetIngress("dataset-1", hybrid), Buffer.from(content));
+  const classical = await encryptDatasetForRunner(content.buffer, "dataset-1", classicalKey());
+  assert.equal(classical.version, 1);
+  assert.deepEqual(decryptDatasetIngress("dataset-1", classical), Buffer.from(content));
+});
+
+test("les deux secrets comptent : changer ou retirer la part ML-KEM ferme l'enveloppe", async () => {
+  const content = new TextEncoder().encode("a,b\n1,2\n").buffer;
+  const envelope = await encryptDatasetForRunner(content, "dataset-1", datasetIngressPublicKey());
+  const other = await encryptDatasetForRunner(content, "dataset-1", datasetIngressPublicKey());
+  assert.ok(envelope.version === 2 && other.version === 2);
+  const { mlkemCiphertext, ...classical } = envelope;
+  for (const bad of [
+    { ...envelope, mlkemCiphertext: other.mlkemCiphertext },
+    { ...envelope, ephemeralPublicKey: other.ephemeralPublicKey },
+    { ...envelope, mlkemCiphertext: mlkemCiphertext.slice(4) },
+    { ...classical, version: 1 as const },
+    { ...classical, version: 2 } as unknown as typeof envelope,
+    { ...envelope, version: 3 } as unknown as typeof envelope,
+  ]) assert.throws(() => decryptDatasetIngress("dataset-1", bad), AppError);
+});
+
+test("clé ML-KEM épinglée : exigée et comparée, jamais de retour silencieux à P-256 seul", async () => {
+  const content = new TextEncoder().encode("a,b\n1,2\n").buffer;
+  const seal = (key: ReturnType<typeof datasetIngressPublicKey>) => encryptDatasetForRunner(content, "dataset-1", key);
+  assert.equal(quantumSafeUploads(), false);
+  try {
+    process.env.NEXT_PUBLIC_SIRIUS_INGRESS_MLKEM_SHA256 = datasetIngressMlkemFingerprint();
+    assert.equal(quantumSafeUploads(), true);
+    assert.equal((await seal(datasetIngressPublicKey())).version, 2);
+    await assert.rejects(seal(classicalKey()), /ne propose pas la clé ML-KEM/);
+    const foreign = Buffer.from(mlkemKeyPair(new Uint8Array(64).fill(9)).publicKey).toString("base64url");
+    await assert.rejects(seal({ ...datasetIngressPublicKey(), mlkemPublicKey: foreign }), /non authentifiée/);
+    process.env.NEXT_PUBLIC_SIRIUS_INGRESS_MLKEM_SHA256 = "abc";
+    await assert.rejects(seal(datasetIngressPublicKey()), /Empreinte de clé ML-KEM invalide/);
+  } finally {
+    delete process.env.NEXT_PUBLIC_SIRIUS_INGRESS_MLKEM_SHA256;
+  }
+  await assert.rejects(seal({ ...datasetIngressPublicKey(), mlkemPublicKey: "AAAA" }), /Clé ML-KEM invalide/);
+});
+
+test("la clé P-256 d'ingestion, déjà épinglée en production, ne change pas avec l'ajout de ML-KEM", () => {
+  assert.equal(datasetIngressKeyFingerprint(), "586a00a211a12b3612f59b313a3b4120377159f6b2e1d1d07eb9625706408402");
 });

@@ -53,6 +53,9 @@ export function assertRunnerPins(env: Readonly<Record<string, string | undefined
       throw new Error(`${name} obligatoire et valide pour le runner Phala`);
     }
   }
+  // Facultative : elle n'est posée qu'une fois l'enclave hybride déployée. Mal écrite, elle bloquerait les envois.
+  const mlkem = env.NEXT_PUBLIC_SIRIUS_INGRESS_MLKEM_SHA256?.trim();
+  if (mlkem && !/^[0-9a-f]{64}$/i.test(mlkem)) throw new Error("NEXT_PUBLIC_SIRIUS_INGRESS_MLKEM_SHA256 invalide");
 }
 
 export function assertApplicationRunnerConfiguration(): void {

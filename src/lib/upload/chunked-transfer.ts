@@ -1,3 +1,4 @@
+import type { IngressRecipient } from "@/lib/crypto/hybrid-kem";
 import type { RunnerGrant } from "@/lib/runner/authorization-contract";
 import { encodeRunnerGrantHeader } from "@/lib/runner/authorization-contract";
 import type { DatasetIngressKey } from "@/lib/tee/contract";
@@ -44,7 +45,7 @@ export type ChunkedTransferProgress =
 export interface ChunkedTransferDeps {
   api: ChunkedTransferApi;
   /** Vérifie la clé d'ingestion de l'enclave et renvoie la clé publique brute (P-256, 65 octets). */
-  verifyIngressKey(key: DatasetIngressKey): Promise<Uint8Array<ArrayBuffer>>;
+  verifyIngressKey(key: DatasetIngressKey): Promise<IngressRecipient>;
   issueGrant(datasetId: string, intentParts: readonly string[]): Promise<RunnerGrant>;
   onProgress?(progress: ChunkedTransferProgress): void;
   signal?: AbortSignal;
@@ -171,7 +172,7 @@ export async function sendChunkedDataset(
   if (opened.sizeBytes !== terms.sizeBytes) throw new Error("Taille de l’envoi incohérente");
   const ids = { datasetId: terms.datasetId, uploadId: opened.uploadId };
   const encryptor = await ChunkedUploadEncryptor.create({
-    recipientPublicKey: await deps.verifyIngressKey(opened.ingressKey),
+    recipient: await deps.verifyIngressKey(opened.ingressKey),
     ids,
     plainBytes: terms.sizeBytes,
     chunkBytes: opened.chunkBytes,

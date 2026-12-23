@@ -27,6 +27,7 @@ import type { PublishDatasetStage } from "@/lib/datasets/client";
 import { MODEL_REGISTRY, type ModelId } from "@/lib/models/registry";
 import { INPUT_CLASS, PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS, type LoadedFile, type StepState } from "./wizard-types";
 import { EnclaveStartingSteps } from "@/components/train/EnclaveStartingSteps";
+import { quantumSafeUploads } from "@/lib/tee/ingress-client";
 
 /** Étiquette AES-GCM ajoutée au contenu chiffré ; l'enveloppe JSON et le base64 s'ajoutent sur le fil. */
 const AES_GCM_TAG_BYTES = 16;
@@ -298,6 +299,12 @@ export function PricingStep({
             <dt className="text-xs text-muted">{t("Colonne cible")}</dt>
             <dd className="wrap-anywhere font-mono">{summary.target}</dd>
           </div>
+          {quantumSafeUploads() && (
+            <div className="col-span-2 min-w-0 sm:col-span-3" data-testid="quantum-safe">
+              <dt className="text-xs text-muted">{t("Protection de l’envoi")}</dt>
+              <dd className="wrap-anywhere text-positive">{t("Résistant au quantique (P-256 + ML-KEM-768)")}</dd>
+            </div>
+          )}
         </dl>
       </section>
 

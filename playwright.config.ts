@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "playwright/test";
 import { privateKeyToAccount } from "viem/accounts";
+import { MLKEM_PIN } from "./e2e/helpers/ingress-key";
 
 const port = 3100;
 const baseURL = `http://127.0.0.1:${port}`;
@@ -49,6 +50,7 @@ export default defineConfig({
       SIRIUS_USDC_ADDRESS: mockUsdcAddress,
       NEXT_PUBLIC_SIRIUS_USDC_ADDRESS: mockUsdcAddress,
       NEXT_PUBLIC_SIRIUS_ESCROW_ADDRESS: mockEscrowAddress,
+      NEXT_PUBLIC_SIRIUS_INGRESS_MLKEM_SHA256: MLKEM_PIN,
       SIRIUS_APP_ORIGIN: baseURL,
       SIRIUS_ADMIN_ADDRESSES: e2eWalletAddress,
     },

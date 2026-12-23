@@ -10,6 +10,10 @@ export function parseRunnerRaTlsEvidence(raw: Buffer): RunnerRaTlsEvidence {
     const value = evidence[key];
     if (typeof value !== "string" || !/^[0-9a-f]{64}$/i.test(value)) throw new Error("Empreinte RA-TLS invalide");
   }
+  if (evidence.ingressMlkemSha256 !== undefined
+    && (typeof evidence.ingressMlkemSha256 !== "string" || !/^[0-9a-f]{64}$/i.test(evidence.ingressMlkemSha256))) {
+    throw new Error("Empreinte RA-TLS invalide");
+  }
   const settlementAddress = normalizeAddress(evidence.settlementAddress, "Compte de règlement");
   if (isZeroAddress(settlementAddress)) throw new Error("Compte de règlement nul");
   return { ...evidence, settlementAddress } as RunnerRaTlsEvidence;
@@ -27,6 +31,12 @@ export async function verifyRunnerRaTlsBinding(evidence: RunnerRaTlsEvidence, ce
     const normalized = expected?.trim().toLowerCase();
     if (!normalized || !/^[0-9a-f]{64}$/.test(normalized)) throw new Error(`${name} épinglée absente ou invalide`);
     if (actual.toLowerCase() !== normalized) throw new Error(`${name} non authentifiée`);
+  }
+  // Facultative tant que l'enclave hybride n'est pas déployée ; épinglée, elle est exigée.
+  const mlkemPin = process.env.NEXT_PUBLIC_SIRIUS_INGRESS_MLKEM_SHA256?.trim().toLowerCase();
+  if (mlkemPin) {
+    if (!/^[0-9a-f]{64}$/.test(mlkemPin)) throw new Error("Empreinte de la clé ML-KEM épinglée invalide");
+    if (evidence.ingressMlkemSha256?.toLowerCase() !== mlkemPin) throw new Error("Empreinte de la clé ML-KEM non authentifiée");
   }
   await verifyRunnerDeployment(evidence.settlementAddress);
 }

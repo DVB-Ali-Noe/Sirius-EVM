@@ -223,6 +223,7 @@ pnpm dlx phala@1.1.22 deploy --profile sirius --cvm-id <cvm-id> \
 | `SIRIUS_EXPECTED_COMPOSE_HASH` | 64 hex | capture active, identique au document d'attestation Phala |
 | `SIRIUS_EXPECTED_MASTER_KEY_CHAIN_SHA256` | 64 hex | capture active, identique à l'amorçage |
 | `NEXT_PUBLIC_SIRIUS_INGRESS_KEY_SHA256` | 64 hex | capture active, identique à l'amorçage |
+| `NEXT_PUBLIC_SIRIUS_INGRESS_MLKEM_SHA256` | 64 hex | capture active ; à poser seulement quand l'enclave hybride (D-34) tourne, sinon le site et le reaper la refusent |
 
 `SIRIUS_EXPECTED_RTMR3` n'est plus lu depuis la PR #72 : RTMR3 change à chaque redémarrage et l'identité est prouvée par MRTD, le hash du Compose et le journal d'événements rejoué. Ne pas la renseigner.
 

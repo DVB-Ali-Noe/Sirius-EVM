@@ -4,7 +4,8 @@
  * Seulement Web Crypto : le même code tourne dans le navigateur, dans Node (CLI) et dans le runner.
  * Conception : `docs/UPLOAD-1GO.md`, section 4.
  *
- * - Clé d'envoi `K` : ECDH P-256 éphémère avec la clé d'ingestion de l'enclave, puis HKDF-SHA256
+ * - Clé d'envoi `K` : échange éphémère avec la clé d'ingestion de l'enclave (hybride P-256 + ML-KEM-768
+ *   en version 2, P-256 seul en version 1, toujours lisible), puis HKDF-SHA256
  *   (info `sirius-dataset-upload-v1:<datasetId>:<uploadId>`). Seule l'enclave peut la recalculer.
  * - Morceau `i` : AES-256-GCM avec `K`, IV aléatoire, et en données associées le dataset, l'envoi,
  *   l'indice, le nombre de morceaux et la taille claire. Un morceau déplacé, retiré, dupliqué ou
@@ -15,7 +16,8 @@
  *   Tout le monde peut la recalculer en retéléchargeant les objets.
  */
 
-export const CHUNKED_UPLOAD_VERSION = 1;
+import { MLKEM768_CIPHERTEXT_BYTES, P256_PUBLIC_KEY_BYTES, encapsulateToIngress, type IngressRecipient } from "@/lib/crypto/hybrid-kem";
+
 export const MERKLE_LEAF_BYTES = 64 * 1024; // = DEFAULT_CHUNK_SIZE de `@/lib/crypto/merkle`
 export const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
 export const MIN_UPLOAD_CHUNK_BYTES = MERKLE_LEAF_BYTES;
@@ -26,7 +28,6 @@ const CHUNK_AAD_LABEL = "sirius-chunk-v1";
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const SALT_BYTES = 16;
-const P256_PUBLIC_KEY_BYTES = 65;
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const HEX64_RE = /^[0-9a-f]{64}$/;
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
@@ -41,11 +42,9 @@ export interface UploadIds {
 }
 
 /** Ce que l'enclave doit connaître pour recalculer `K` : rien de secret. */
-export interface UploadKeyEnvelope {
-  version: 1;
-  ephemeralPublicKey: string;
-  salt: string;
-}
+export type UploadKeyEnvelope =
+  | { version: 1; ephemeralPublicKey: string; salt: string }
+  | { version: 2; ephemeralPublicKey: string; mlkemCiphertext: string; salt: string };
 
 export interface UploadChunkRecord {
   index: number;
@@ -55,7 +54,8 @@ export interface UploadChunkRecord {
 }
 
 export interface ChunkedUploadManifest extends UploadIds {
-  version: 1;
+  /** Toujours celle de `key` : 2 pour un envoi hybride, 1 sinon. */
+  version: 1 | 2;
   key: UploadKeyEnvelope;
   plainBytes: number;
   chunkBytes: number;
@@ -156,7 +156,7 @@ export function storedChunkBytes(plainBytes: number): number {
 // ---------------------------------------------------------------------------------------------------------------
 // Clé d'envoi
 
-/** HKDF commun aux deux côtés : le fournisseur (ECDH Web Crypto) et l'enclave (ECDH de sa clé d'ingestion). */
+/** HKDF commun aux deux côtés, sur le secret de l'échange avec la clé d'ingestion (hybride ou P-256 seul). */
 export async function uploadKeyFromSharedSecret(
   sharedSecret: Uint8Array<ArrayBuffer>,
   salt: Uint8Array<ArrayBuffer>,
@@ -182,33 +182,23 @@ export async function uploadKeyFromSharedSecret(
 }
 
 /**
- * Côté fournisseur : `recipientPublicKey` est la clé d'ingestion brute (65 octets), déjà vérifiée
- * par l'appelant (épinglage, chaîne KMS). La clé privée éphémère n'est jamais exportée.
+ * Côté fournisseur : `recipient` porte les clés d'ingestion brutes, déjà vérifiées par l'appelant
+ * (épinglage, chaîne KMS). La clé privée éphémère n'est jamais exportée.
  */
 export async function createUploadKey(
-  recipientPublicKey: Uint8Array<ArrayBuffer>,
+  recipient: IngressRecipient,
   ids: UploadIds,
 ): Promise<{ key: CryptoKey; envelope: UploadKeyEnvelope }> {
-  if (recipientPublicKey.length !== P256_PUBLIC_KEY_BYTES || recipientPublicKey[0] !== 4) {
-    throw new Error("Clé d'ingestion invalide");
-  }
-  const recipient = await crypto.subtle.importKey(
-    "raw",
-    recipientPublicKey,
-    { name: "ECDH", namedCurve: "P-256" },
-    false,
-    [],
-  );
-  const ephemeral = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
-  const sharedSecret = new Uint8Array(
-    await crypto.subtle.deriveBits({ name: "ECDH", public: recipient }, ephemeral.privateKey, 256),
-  );
+  const { sharedSecret, ephemeralPublicKey, mlkemCiphertext } = await encapsulateToIngress(recipient);
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
   const key = await uploadKeyFromSharedSecret(sharedSecret, salt, ids, ["encrypt"]);
-  const ephemeralPublicKey = new Uint8Array(await crypto.subtle.exportKey("raw", ephemeral.publicKey));
+  sharedSecret.fill(0);
+  const common = { ephemeralPublicKey: encodeBase64Url(ephemeralPublicKey), salt: encodeBase64Url(salt) };
   return {
     key,
-    envelope: { version: 1, ephemeralPublicKey: encodeBase64Url(ephemeralPublicKey), salt: encodeBase64Url(salt) },
+    envelope: mlkemCiphertext
+      ? { version: 2, mlkemCiphertext: encodeBase64Url(mlkemCiphertext), ...common }
+      : { version: 1, ...common },
   };
 }
 
@@ -330,14 +320,14 @@ export class ChunkedUploadEncryptor {
   }
 
   static async create(input: {
-    recipientPublicKey: Uint8Array<ArrayBuffer>;
+    recipient: IngressRecipient;
     ids: UploadIds;
     plainBytes: number;
     chunkBytes?: number;
   }): Promise<ChunkedUploadEncryptor> {
     const chunkBytes = input.chunkBytes ?? UPLOAD_CHUNK_BYTES;
     chunkCountFor(input.plainBytes, chunkBytes);
-    const { key, envelope } = await createUploadKey(input.recipientPublicKey, input.ids);
+    const { key, envelope } = await createUploadKey(input.recipient, input.ids);
     return new ChunkedUploadEncryptor(key, envelope, { ...input.ids }, input.plainBytes, chunkBytes);
   }
 
@@ -363,7 +353,7 @@ export class ChunkedUploadEncryptor {
       leaves.push(...chunkLeaves);
     }
     return {
-      version: CHUNKED_UPLOAD_VERSION,
+      version: this.envelope.version,
       datasetId: this.ids.datasetId,
       uploadId: this.ids.uploadId,
       key: this.envelope,
@@ -380,13 +370,19 @@ export class ChunkedUploadEncryptor {
 // ---------------------------------------------------------------------------------------------------------------
 // Manifeste
 
-/** JSON à ordre de clés fixe : son SHA-256 identifie l'envoi (il remplace le CID IPFS dans `cidHash`). */
+/**
+ * JSON à ordre de clés fixe : son SHA-256 identifie l'envoi (il remplace le CID IPFS dans `cidHash`).
+ * La forme de la version 1 ne change pas : des références publiées en dépendent.
+ */
 export function canonicalManifestJson(manifest: ChunkedUploadManifest): string {
+  const { key } = manifest;
   return JSON.stringify({
     version: manifest.version,
     datasetId: manifest.datasetId,
     uploadId: manifest.uploadId,
-    key: { version: manifest.key.version, ephemeralPublicKey: manifest.key.ephemeralPublicKey, salt: manifest.key.salt },
+    key: key.version === 2
+      ? { version: 2, ephemeralPublicKey: key.ephemeralPublicKey, mlkemCiphertext: key.mlkemCiphertext, salt: key.salt }
+      : { version: 1, ephemeralPublicKey: key.ephemeralPublicKey, salt: key.salt },
     plainBytes: manifest.plainBytes,
     chunkBytes: manifest.chunkBytes,
     chunkCount: manifest.chunkCount,
@@ -404,6 +400,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Clé d'envoi d'un manifeste, relue champ par champ ; lève si la forme ne convient pas à sa version. */
+function parseUploadKeyEnvelope(key: unknown, version: 1 | 2): UploadKeyEnvelope {
+  if (!isRecord(key) || key.version !== version) throw new Error();
+  const field = (name: string, bytes: number): string => {
+    const value = key[name];
+    if (typeof value !== "string" || decodeBase64Url(value).length !== bytes) throw new Error();
+    return value;
+  };
+  const ephemeralPublicKey = field("ephemeralPublicKey", P256_PUBLIC_KEY_BYTES);
+  const salt = field("salt", SALT_BYTES);
+  if (version === 2) return { version, ephemeralPublicKey, mlkemCiphertext: field("mlkemCiphertext", MLKEM768_CIPHERTEXT_BYTES), salt };
+  if (key.mlkemCiphertext !== undefined) throw new Error();
+  return { version, ephemeralPublicKey, salt };
+}
+
 /**
  * Lit un manifeste venu du réseau (site ou enclave) et vérifie tout ce qui ne demande pas de
  * secret : forme, tailles cohérentes, indices dans l'ordre, racine du chiffré. La racine du clair
@@ -411,7 +422,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export async function parseChunkedUploadManifest(value: unknown): Promise<ChunkedUploadManifest> {
   const invalid = (reason: string) => new Error(`Manifeste invalide : ${reason}`);
-  if (!isRecord(value) || value.version !== CHUNKED_UPLOAD_VERSION) throw invalid("version");
+  if (!isRecord(value) || (value.version !== 1 && value.version !== 2)) throw invalid("version");
+  const version = value.version;
   const { datasetId, uploadId, key, plainBytes, chunkBytes, chunkCount, chunks, plaintextRoot } = value;
   if (typeof datasetId !== "string" || typeof uploadId !== "string") throw invalid("identifiants");
   const ids = { datasetId, uploadId };
@@ -420,17 +432,9 @@ export async function parseChunkedUploadManifest(value: unknown): Promise<Chunke
   } catch {
     throw invalid("identifiants");
   }
-  if (
-    !isRecord(key) ||
-    key.version !== 1 ||
-    typeof key.ephemeralPublicKey !== "string" ||
-    typeof key.salt !== "string"
-  ) {
-    throw invalid("clé d'envoi");
-  }
+  let uploadKey: UploadKeyEnvelope;
   try {
-    if (decodeBase64Url(key.ephemeralPublicKey).length !== P256_PUBLIC_KEY_BYTES) throw new Error();
-    if (decodeBase64Url(key.salt).length !== SALT_BYTES) throw new Error();
+    uploadKey = parseUploadKeyEnvelope(key, version);
   } catch {
     throw invalid("clé d'envoi");
   }
@@ -461,10 +465,10 @@ export async function parseChunkedUploadManifest(value: unknown): Promise<Chunke
   if (typeof plaintextRoot !== "string" || !HEX64_RE.test(plaintextRoot)) throw invalid("racine du clair");
   if (value.ciphertextRoot !== (await ciphertextRoot(records))) throw invalid("racine du chiffré");
   return {
-    version: CHUNKED_UPLOAD_VERSION,
+    version,
     datasetId,
     uploadId,
-    key: { version: 1, ephemeralPublicKey: key.ephemeralPublicKey, salt: key.salt },
+    key: uploadKey,
     plainBytes,
     chunkBytes,
     chunkCount,

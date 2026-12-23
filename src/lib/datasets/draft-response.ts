@@ -40,7 +40,8 @@ export function checkDraftResponse(body: unknown, expected: ExpectedDraft): Draf
   if (!r || typeof r !== "object") throw new Error("Échec de la préparation du dépôt");
   if (typeof r.datasetId !== "string" || !ID_RE.test(r.datasetId)) throw new Error("Échec de la préparation du dépôt");
   const key = r.ingressKey;
-  if (!key || key.version !== 1 || typeof key.publicKey !== "string" || typeof key.origin !== "string") {
+  if (!key || key.version !== 1 || typeof key.publicKey !== "string" || typeof key.origin !== "string"
+    || (key.mlkemPublicKey !== undefined && typeof key.mlkemPublicKey !== "string")) {
     throw new Error("Échec de la préparation du dépôt");
   }
   const model = modelSelection(r.model?.modelId, r.model?.modelVersion);
@@ -57,7 +58,10 @@ export function checkDraftResponse(body: unknown, expected: ExpectedDraft): Draf
   if ((consentAt !== null) !== expected.trainingConsent) throw new Error("Le serveur a renvoyé d’autres termes de publication");
   return {
     datasetId: r.datasetId,
-    ingressKey: { version: 1, publicKey: key.publicKey, origin: key.origin },
+    ingressKey: {
+      version: 1, publicKey: key.publicKey, origin: key.origin,
+      ...(key.mlkemPublicKey === undefined ? {} : { mlkemPublicKey: key.mlkemPublicKey }),
+    },
     priceUsdcAtomic: r.priceUsdcAtomic,
     maxRentalDays: r.maxRentalDays,
     challengeDays: ESCROW_CHALLENGE_DAYS,

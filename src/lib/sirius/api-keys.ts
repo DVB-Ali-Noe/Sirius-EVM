@@ -12,7 +12,7 @@ import { isServedModelFingerprint, type ModelId } from "@/lib/models/registry";
 import { hashRunnerIntent } from "@/lib/runner/authorization";
 import type { RunnerGrant } from "@/lib/runner/authorization-contract";
 import { assertCurrentRunner } from "@/lib/runner/provenance";
-import { API_KEY_ID_PATTERN, type ApiKeySecretEnvelope, type DatasetIngressKey } from "@/lib/tee/contract";
+import { API_KEY_ID_PATTERN, exactIngressEnvelope, type ApiKeySecretEnvelope, type DatasetIngressKey } from "@/lib/tee/contract";
 import { datasetIngressKeyInRunner, registerApiKeyInRunner, revokeApiKeyInRunner } from "@/lib/tee/runner-client";
 import { requireAcceptedKyb } from "./access";
 import { requireRunnerOrWake, runnerPhase, type RunnerPhase } from "./availability";
@@ -239,19 +239,15 @@ export function parseApiKeyId(value: unknown): string {
   return value;
 }
 
-/** Enveloppe relayée telle quelle à l'enclave : exactement les cinq champs signés dans le grant. */
+/** Enveloppe relayée telle quelle à l'enclave : exactement les champs signés dans le grant. */
 export function parseApiKeyEnvelope(value: unknown): ApiKeySecretEnvelope {
-  const fields = ["version", "ephemeralPublicKey", "salt", "iv", "ciphertext"] as const;
-  const envelope = value as Record<string, unknown> | null;
-  if (!envelope || typeof envelope !== "object" || Array.isArray(envelope) || Object.keys(envelope).length !== fields.length
-    || envelope.version !== 1
-    || fields.slice(1).some((field) => typeof envelope[field] !== "string" || !/^[A-Za-z0-9_-]{1,512}$/.test(envelope[field] as string))) {
+  const envelope = exactIngressEnvelope(value);
+  // Le chiffré ML-KEM-768 fait 1 088 octets, soit 1 451 caractères ; les autres champs restent courts.
+  if (!envelope || Object.entries(envelope).some(([field, text]) => field !== "version"
+    && !(field === "mlkemCiphertext" ? /^[A-Za-z0-9_-]{1451}$/ : /^[A-Za-z0-9_-]{1,512}$/).test(String(text)))) {
     throw new AppError("Enveloppe de clé invalide", 400);
   }
-  return {
-    version: 1, ephemeralPublicKey: envelope.ephemeralPublicKey as string, salt: envelope.salt as string,
-    iv: envelope.iv as string, ciphertext: envelope.ciphertext as string,
-  };
+  return envelope;
 }
 
 export interface RegisterApiKeyInput {

@@ -10,6 +10,7 @@
  * Options : --model (profil par défaut du registre, `logistic_regression`), --description, --max-rental-days (30),
  * --listing-days (30), --consent (consentement à l'amélioration des modèles).
  * `SIRIUS_INGRESS_KEY_SHA256` épingle la clé de l'enclave : obligatoire hors localhost.
+ * `SIRIUS_INGRESS_MLKEM_SHA256` épingle sa clé ML-KEM : l'envoi est alors hybride, ou refusé.
  * `SIRIUS_COOKIE` ajoute un cookie (porte d'aperçu d'un déploiement de test).
  * La clé privée ne quitte pas la machine : elle signe la connexion, rien d'autre.
  */
@@ -106,6 +107,8 @@ async function main() {
   // La vérification de la clé d'ingestion partagée avec le site lit ces deux réglages.
   process.env.NEXT_PUBLIC_SIRIUS_APP_ORIGIN = origin;
   if (pin) process.env.NEXT_PUBLIC_SIRIUS_INGRESS_KEY_SHA256 = pin;
+  const mlkemPin = process.env.SIRIUS_INGRESS_MLKEM_SHA256?.trim().toLowerCase();
+  if (mlkemPin) process.env.NEXT_PUBLIC_SIRIUS_INGRESS_MLKEM_SHA256 = mlkemPin;
   const { verifyIngressKey } = await import("@/lib/tee/ingress-client");
 
   const source = await fileSource(path);

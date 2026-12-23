@@ -16,7 +16,7 @@ import {
 } from "@/lib/runner/capability";
 import { checkRunnerReplay, consumeRunnerReplay } from "@/lib/runner/replay";
 import { runnerSettlementAddress } from "@/lib/evm/escrow";
-import { datasetIngressKeyFingerprint } from "@/lib/tee/ingress";
+import { datasetIngressKeyFingerprint, datasetIngressMlkemFingerprint } from "@/lib/tee/ingress";
 import type { RunnerRaTlsEvidence } from "@/lib/tee/types";
 import { handleRunnerOp, scopeForRunnerOp } from "./handler";
 import { validateRunnerConfiguration } from "./config";
@@ -264,6 +264,7 @@ export async function startRunner(
     ? {
         ...tlsIdentity.evidence,
         ingressKeySha256: datasetIngressKeyFingerprint(),
+        ingressMlkemSha256: datasetIngressMlkemFingerprint(),
         masterKeyChainSha256: enclaveIdentity.masterKeyChainSha256,
         settlementAddress: runnerSettlementAddress(),
         bootstrapOnly,

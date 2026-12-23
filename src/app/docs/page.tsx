@@ -1,5 +1,6 @@
 "use client";
 
+import { quantumSafeUploads } from "@/lib/tee/ingress-client";
 import Link from "next/link";
 import { useLocale } from "@/components/i18n/LocaleProvider";
 import { MODEL_REGISTRY, isModelOffered } from "@/lib/models/registry";
@@ -203,6 +204,8 @@ const DOCUMENTATION_EN: Record<string, string> = {
   "Gros datasets (jusqu’à 1 Go)": "Large datasets (up to 1 GB)",
   "Au-delà de 3 Mo, si l’instance l’autorise, le navigateur ou la CLI découpe le CSV en morceaux de 8 Mio, les chiffre en AES-256-GCM et les envoie dans un stockage privé (Cloudflare R2) par des URL pré-signées. Le site et le stockage ne voient que du chiffré.":
     "Above 3 MB, if the instance allows it, the browser or the CLI splits the CSV into 8 MiB chunks, encrypts them with AES-256-GCM and sends them to private storage (Cloudflare R2) through pre-signed URLs. The site and the storage only see ciphertext.",
+  "L’échange de clé avec l’enclave est hybride : P-256 et ML-KEM-768 (FIPS 203). Il faudrait casser les deux pour lire un envoi copié aujourd’hui. Cela protège les datasets et les secrets de clé API envoyés depuis l’activation, pas les envois antérieurs, ni les wallets, la blockchain ou l’attestation, qui reposent sur des signatures classiques.":
+    "The key exchange with the enclave is hybrid: P-256 and ML-KEM-768 (FIPS 203). Both would have to be broken to read an upload copied today. This protects datasets and API key secrets sent since activation, not earlier uploads, nor wallets, the blockchain or the attestation, which rely on classical signatures.",
   "L’enclave relit les morceaux, vérifie le manifeste et ses deux racines de Merkle, valide le CSV comme un petit fichier, puis scelle la clé de l’envoi avec sa clé maître. L’empreinte du manifeste remplace le CID IPFS dans le titre on-chain.":
     "The enclave reads the chunks back, checks the manifest and its two Merkle roots, validates the CSV like a small file, then seals the upload key with its master key. The manifest hash replaces the IPFS CID in the on-chain title.",
   "La taille maximale est fixée par le registre (`maxSizeBytes`, 1 Gio au plus, réglée par l’admin). Sur la mainnet, elle est de 1 Gio depuis le 9 novembre 2026.":
@@ -339,6 +342,7 @@ export default function DocsPage() {
 
         <DocSection id="gros-fichiers" title={d("Gros datasets (jusqu’à 1 Go)")}>
           <p>{d("Au-delà de 3 Mo, si l’instance l’autorise, le navigateur ou la CLI découpe le CSV en morceaux de 8 Mio, les chiffre en AES-256-GCM et les envoie dans un stockage privé (Cloudflare R2) par des URL pré-signées. Le site et le stockage ne voient que du chiffré.")}</p>
+          {quantumSafeUploads() && <p>{d("L’échange de clé avec l’enclave est hybride : P-256 et ML-KEM-768 (FIPS 203). Il faudrait casser les deux pour lire un envoi copié aujourd’hui. Cela protège les datasets et les secrets de clé API envoyés depuis l’activation, pas les envois antérieurs, ni les wallets, la blockchain ou l’attestation, qui reposent sur des signatures classiques.")}</p>}
           <p>{d("L’enclave relit les morceaux, vérifie le manifeste et ses deux racines de Merkle, valide le CSV comme un petit fichier, puis scelle la clé de l’envoi avec sa clé maître. L’empreinte du manifeste remplace le CID IPFS dans le titre on-chain.")}</p>
           <p>{d("La taille maximale est fixée par le registre (`maxSizeBytes`, 1 Gio au plus, réglée par l’admin). Sur la mainnet, elle est de 1 Gio depuis le 9 novembre 2026.")}</p>
           <p>{d("Pour l’instant, un gros dataset est entraîné sur un échantillon déterministe réparti sur tout le fichier (au plus 3 Mio et 49 999 lignes). Le nombre de lignes utilisées figure dans les métriques du modèle et sur la fiche du dataset.")}</p>
