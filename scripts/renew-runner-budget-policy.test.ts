@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { AppError } from "../src/lib/app-error";
-import { BudgetLedger, initializeBudgetLedger, renewSponsoredBudgetPolicy, type BudgetPolicy } from "../src/lib/runner/budget-ledger";
+import { BudgetLedger, initializeBudgetLedger, renewBudgetPolicy, type BudgetPolicy } from "../src/lib/runner/budget-ledger";
 import { RENEWAL_ACTOR } from "./renew-runner-budget-policy";
 
 interface Sqlite {
@@ -55,7 +55,7 @@ function sponsoredVolume(t: { after: (fn: () => void) => void }, change: (p: Bud
 function dump(path: string) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
-    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name != 'sponsored_policy_changes' ORDER BY name").all()
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('sponsored_policy_changes', 'funded_policy_changes') ORDER BY name").all()
       .map((row) => String(row.name));
     return Object.fromEntries(tables.map((name) => [name, JSON.stringify(name === "budget"
       ? db.prepare("SELECT id, allocated_usd, allocated_wei, failures FROM budget").all()
@@ -81,7 +81,7 @@ test("prolonge la validité dans le registre réel sans toucher aux compteurs, r
   const before = dump(path);
   const previous = storedPolicy(path);
   const renewal = { validUntil: Date.now() + 30 * DAY, observedAtMs: Date.now() - 1000 };
-  const result = renewSponsoredBudgetPolicy(path, 46630, wallet, renewal, RENEWAL_ACTOR);
+  const result = renewBudgetPolicy(path, 46630, wallet, renewal, RENEWAL_ACTOR);
   assert.equal(result.status, "renewed");
   assert.deepEqual(dump(path), before, "compteurs, opérations et flux identiques");
   const expected = JSON.parse(previous) as BudgetPolicy;
@@ -99,7 +99,7 @@ test("prolonge la validité dans le registre réel sans toucher aux compteurs, r
 
 test("une politique déjà expirée se prolonge aussi, le runner pouvant alors redémarrer", (t) => {
   const { path } = sponsoredVolume(t, (p) => { p.sponsored!.observedAtMs = Date.now() - 32 * DAY; p.validUntil = Date.now() - 2 * DAY; });
-  renewSponsoredBudgetPolicy(path, 46630, wallet, { validUntil: Date.now() + 10 * DAY, observedAtMs: Date.now() }, RENEWAL_ACTOR);
+  renewBudgetPolicy(path, 46630, wallet, { validUntil: Date.now() + 10 * DAY, observedAtMs: Date.now() }, RENEWAL_ACTOR);
   const ledger = new BudgetLedger(path, 46630, wallet);
   try { assert.equal(ledger.diagnostics().expired, false); } finally { ledger.close(); }
 });
@@ -120,18 +120,75 @@ test("refuse de raccourcir, de dépasser 31 jours, de reculer le relevé ou de m
     [{ validUntil: now + 10 * DAY, observedAtMs: now }, "autre réseau", 4663],
   ];
   for (const [value, label, chainId] of refused) {
-    assert.throws(() => renewSponsoredBudgetPolicy(path, chainId ?? 46630, wallet, value, RENEWAL_ACTOR), AppError, label);
+    assert.throws(() => renewBudgetPolicy(path, chainId ?? 46630, wallet, value, RENEWAL_ACTOR), AppError, label);
   }
-  assert.throws(() => renewSponsoredBudgetPolicy(path, 46630, `0x${"13".repeat(20)}`, { validUntil: now + 10 * DAY, observedAtMs: now }, RENEWAL_ACTOR), /wallet/);
+  assert.throws(() => renewBudgetPolicy(path, 46630, `0x${"13".repeat(20)}`, { validUntil: now + 10 * DAY, observedAtMs: now }, RENEWAL_ACTOR), /wallet/);
   assert.equal(storedPolicy(path), previous, "rien n'a été modifié");
   assert.equal(history(path), 0);
   chmodSync(path, 0o644);
-  assert.throws(() => renewSponsoredBudgetPolicy(path, 46630, wallet, { validUntil: now + 10 * DAY, observedAtMs: now }, RENEWAL_ACTOR), /privé/);
+  assert.throws(() => renewBudgetPolicy(path, 46630, wallet, { validUntil: now + 10 * DAY, observedAtMs: now }, RENEWAL_ACTOR), /privé/);
 });
 
-test("hors démonstration sponsorisée, le budget ne se prolonge pas par cet outil", (t) => {
-  const { path } = sponsoredVolume(t, (p) => { delete p.sponsored; p.earnedMarginUsdMicros = p.cashUsdMicros = "1000"; });
-  assert.throws(() => renewSponsoredBudgetPolicy(path, 46630, wallet, { validUntil: Date.now() + 40 * DAY, observedAtMs: Date.now() }, RENEWAL_ACTOR), /sponsorisé/);
+const funded = (p: BudgetPolicy) => { delete p.sponsored; p.chainId = 4663; p.earnedMarginUsdMicros = p.cashUsdMicros = "300000"; };
+
+function fundedJournal(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'funded_policy_changes'").get()
+      ? db.prepare("SELECT * FROM funded_policy_changes ORDER BY id").all() : [];
+  } finally { db.close(); }
+}
+
+test("financement réel : seule l'échéance change, le relevé est journalisé et le rejeu n'écrit rien", (t) => {
+  const { path } = sponsoredVolume(t, funded);
+  const before = dump(path);
+  const previous = storedPolicy(path);
+  const renewal = { validUntil: Date.now() + 90 * DAY, observedAtMs: Date.now() - 1000 };
+  assert.equal(renewBudgetPolicy(path, 4663, wallet, renewal, RENEWAL_ACTOR).status, "renewed");
+  assert.deepEqual(dump(path), before, "compteurs, opérations et flux identiques");
+  assert.equal(storedPolicy(path), JSON.stringify({ ...JSON.parse(previous), validUntil: renewal.validUntil }), "aucun montant ne change");
+  assert.equal(renewBudgetPolicy(path, 4663, wallet, renewal, RENEWAL_ACTOR).status, "already-applied");
+  const journal = fundedJournal(path);
+  assert.deepEqual(journal.map((row) => [row.actor, row.observed_at, row.previous_policy]), [[RENEWAL_ACTOR, renewal.observedAtMs, previous]]);
+  assert.equal(history(path), 0, "journal de la démonstration intact");
+  const ledger = new BudgetLedger(path, 4663, wallet);
+  try { assert.equal(ledger.diagnostics().expired, false); } finally { ledger.close(); }
+});
+
+test("financement réel : une politique expirée se prolonge", (t) => {
+  const { path } = sponsoredVolume(t, (p) => { funded(p); p.validUntil = Date.now() - 3 * DAY; });
+  renewBudgetPolicy(path, 4663, wallet, { validUntil: Date.now() + 30 * DAY, observedAtMs: Date.now() }, RENEWAL_ACTOR);
+  const ledger = new BudgetLedger(path, 4663, wallet);
+  try { assert.equal(ledger.diagnostics().expired, false); } finally { ledger.close(); }
+});
+
+test("financement réel : relevé ancien, durée excessive, montants fournis, budget non financé et essai refusés", (t) => {
+  const { path, policy } = sponsoredVolume(t, funded);
+  const now = Date.now();
+  const previous = storedPolicy(path);
+  const refused: [unknown, RegExp, number?][] = [
+    [{ validUntil: now + 30 * DAY, observedAtMs: now - 8 * DAY }, /trop ancien/],
+    [{ validUntil: now + 93 * DAY, observedAtMs: now }, /92 jours/],
+    [{ validUntil: policy.validUntil - 1, observedAtMs: now }, /raccourcir/],
+    [{ validUntil: now + 30 * DAY, observedAtMs: now + 60_000 }, /seulement/],
+    [{ validUntil: now + 30 * DAY, observedAtMs: now, cashUsdMicros: "900000000" }, /seulement/],
+    [{ validUntil: now + 30 * DAY, observedAtMs: now }, /autre réseau/, 46630],
+  ];
+  for (const [value, reason, chainId] of refused) {
+    assert.throws(() => renewBudgetPolicy(path, chainId ?? 4663, wallet, value, RENEWAL_ACTOR), reason);
+  }
+  assert.equal(storedPolicy(path), previous, "rien n'a été modifié");
+  assert.equal(fundedJournal(path).length, 0);
+  // Politiques périmées : le volume est créé sans activité, seule la règle de financement est en jeu.
+  const poor = sponsoredVolume(t, (p) => { funded(p); p.fixedReserveUsdMicros = "300000"; p.validUntil = now - DAY; });
+  assert.throws(() => renewBudgetPolicy(poor.path, 4663, wallet, { validUntil: now + 30 * DAY, observedAtMs: now }, RENEWAL_ACTOR), /non financé/);
+  const trial = sponsoredVolume(t, (p) => {
+    delete p.sponsored;
+    p.validUntil = now - DAY;
+    p.trial = { provider: "phala", creditsUsdMicros: "1000", ceilingUsdMicros: "900", observedAtMs: now - 20 * DAY,
+      escrow: `0x${"34".repeat(20)}`, wallets: [`0x${"56".repeat(20)}`] };
+  });
+  assert.throws(() => renewBudgetPolicy(trial.path, 46630, wallet, { validUntil: now + DAY, observedAtMs: now }, RENEWAL_ACTOR), /essai/);
 });
 
 test("reprise après coupure : rien d'appliqué si la transaction est interrompue, rejeu sans effet après validation", async (t) => {
@@ -156,10 +213,10 @@ test("reprise après coupure : rien d'appliqué si la transaction est interrompu
   assert.equal(storedPolicy(path), previous, "coupure avant validation : ancienne politique");
 
   const renewal = { validUntil: policy.validUntil + 5 * DAY, observedAtMs: Date.now() - 1000 };
-  assert.equal(renewSponsoredBudgetPolicy(path, 46630, wallet, renewal, RENEWAL_ACTOR).status, "renewed");
+  assert.equal(renewBudgetPolicy(path, 46630, wallet, renewal, RENEWAL_ACTOR).status, "renewed");
   const applied = storedPolicy(path);
   // Coupure après validation, avant le message de sortie : la relance identique ne réécrit rien.
-  assert.equal(renewSponsoredBudgetPolicy(path, 46630, wallet, renewal, RENEWAL_ACTOR).status, "already-applied");
+  assert.equal(renewBudgetPolicy(path, 46630, wallet, renewal, RENEWAL_ACTOR).status, "already-applied");
   assert.equal(storedPolicy(path), applied);
   assert.equal(history(path), 1);
 });

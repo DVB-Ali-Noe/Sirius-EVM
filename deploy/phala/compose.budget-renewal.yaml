@@ -1,4 +1,4 @@
-# Maintenance ponctuelle du volume de démonstration ; ne jamais combiner avec le Compose actif.
+# Maintenance ponctuelle d'un volume déjà initialisé, de démonstration ou financé ; ne jamais combiner avec le Compose actif.
 services:
   renew-budget-policy:
     image: ${SIRIUS_RUNNER_IMAGE:?Image v7 immuable requise}
