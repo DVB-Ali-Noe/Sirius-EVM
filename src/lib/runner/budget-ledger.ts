@@ -186,15 +186,21 @@ export function readBudgetPolicy(path: string): BudgetPolicy {
 
 export interface BudgetRenewal { validUntil: number; observedAtMs: number }
 
+const DAY_MS = 86_400_000;
+/** Financement réel : relevé de trésorerie de moins de 7 jours, échéance à 92 jours au plus de ce relevé. */
+export const FUNDED_RENEWAL_MAX_OBSERVATION_AGE_MS = 7 * DAY_MS;
+export const FUNDED_RENEWAL_MAX_VALIDITY_MS = 92 * DAY_MS;
+
 /**
- * Prolonge une politique sponsorisée dans le registre réel : seuls `validUntil` et
- * `sponsored.observedAtMs` (relevé du financement, borne des 31 jours) changent. Financement,
- * plafonds, coûts, gas, compteurs, réservations, flux et anti-rejeu restent intacts ; un
- * changement de financement passe par la commande opérateur, jamais par ici. Une seule
- * transaction SQLite : une coupure laisse l'ancienne politique, et rejouer la même demande après
- * validation répond `already-applied` sans nouvelle écriture.
+ * Prolonge une politique dans le registre réel. Démonstration sponsorisée : seuls `validUntil` et
+ * `sponsored.observedAtMs` (relevé du financement, borne des 31 jours) changent. Financement réel :
+ * seul `validUntil` change ; l'opérateur atteste, par la date de son relevé, que la marge et la
+ * trésorerie déclarées sont toujours exactes, et ce relevé est journalisé. Un financement d'essai ne
+ * se prolonge pas ici. Montants, plafonds, coûts, gas, compteurs, réservations, flux et anti-rejeu
+ * restent intacts. Une seule transaction SQLite : une coupure laisse l'ancienne politique, et
+ * rejouer la même demande après validation répond `already-applied` sans nouvelle écriture.
  */
-export function renewSponsoredBudgetPolicy(
+export function renewBudgetPolicy(
   path: string, chainId: number, wallet: string, value: unknown, actor: string, now = Date.now(),
 ): { status: "renewed" | "already-applied"; previous: BudgetPolicy; next: BudgetPolicy } {
   const renewal = value as BudgetRenewal | null;
@@ -210,17 +216,31 @@ export function renewSponsoredBudgetPolicy(
     try {
       const current = validateBudgetPolicy(JSON.parse(String(db.prepare("SELECT policy FROM budget WHERE id = 1").get()?.policy)));
       if (current.chainId !== chainId || current.wallet !== wallet.toLowerCase()) throw new AppError("Budget lié à un autre réseau ou wallet", 409);
-      if (!current.sponsored) throw new AppError("Renouvellement réservé au financement sponsorisé de la démonstration", 409);
-      if (current.validUntil === renewal.validUntil && current.sponsored.observedAtMs === renewal.observedAtMs) {
+      if (current.trial) throw new AppError("Un financement d’essai ne se prolonge pas par cet outil", 409);
+      if (!current.sponsored) db.exec("CREATE TABLE IF NOT EXISTS funded_policy_changes (id INTEGER PRIMARY KEY, actor TEXT NOT NULL, changed_at INTEGER NOT NULL, observed_at INTEGER NOT NULL, previous_policy TEXT NOT NULL, next_policy TEXT NOT NULL)");
+      const observedAtMs = current.sponsored ? current.sponsored.observedAtMs
+        : Number(db.prepare("SELECT observed_at FROM funded_policy_changes ORDER BY id DESC LIMIT 1").get()?.observed_at ?? 0);
+      if (current.validUntil === renewal.validUntil && observedAtMs === renewal.observedAtMs) {
         db.exec("ROLLBACK");
         return { status: "already-applied", previous: current, next: current };
       }
       if (renewal.validUntil <= current.validUntil || renewal.validUntil <= now) throw new AppError("Le renouvellement ne peut ni raccourcir ni dater dans le passé", 409);
-      if (renewal.observedAtMs < current.sponsored.observedAtMs) throw new AppError("Relevé du financement antérieur au relevé en vigueur", 409);
-      const next = validateBudgetPolicy({ ...current, validUntil: renewal.validUntil, sponsored: { ...current.sponsored, observedAtMs: renewal.observedAtMs } });
-      db.exec("CREATE TABLE IF NOT EXISTS sponsored_policy_changes (id INTEGER PRIMARY KEY, actor TEXT NOT NULL, changed_at INTEGER NOT NULL, previous_policy TEXT NOT NULL, next_policy TEXT NOT NULL)");
-      db.prepare("INSERT INTO sponsored_policy_changes (actor, changed_at, previous_policy, next_policy) VALUES (?, ?, ?, ?)")
-        .run(actor, now, JSON.stringify(current), JSON.stringify(next));
+      if (renewal.observedAtMs < observedAtMs) throw new AppError("Relevé du financement antérieur au relevé en vigueur", 409);
+      if (!current.sponsored) {
+        if (now - renewal.observedAtMs > FUNDED_RENEWAL_MAX_OBSERVATION_AGE_MS) throw new AppError("Relevé de trésorerie trop ancien : 7 jours au plus", 409);
+        if (renewal.validUntil - renewal.observedAtMs > FUNDED_RENEWAL_MAX_VALIDITY_MS) throw new AppError("Prolongation de 92 jours au plus après le relevé de trésorerie", 409);
+        if (fundedBudgetUsd(current) <= BigInt(current.fixedReserveUsdMicros)) throw new AppError("Budget non financé au-delà de sa réserve", 409);
+      }
+      const next = validateBudgetPolicy({ ...current, validUntil: renewal.validUntil,
+        ...(current.sponsored ? { sponsored: { ...current.sponsored, observedAtMs: renewal.observedAtMs } } : {}) });
+      if (current.sponsored) {
+        db.exec("CREATE TABLE IF NOT EXISTS sponsored_policy_changes (id INTEGER PRIMARY KEY, actor TEXT NOT NULL, changed_at INTEGER NOT NULL, previous_policy TEXT NOT NULL, next_policy TEXT NOT NULL)");
+        db.prepare("INSERT INTO sponsored_policy_changes (actor, changed_at, previous_policy, next_policy) VALUES (?, ?, ?, ?)")
+          .run(actor, now, JSON.stringify(current), JSON.stringify(next));
+      } else {
+        db.prepare("INSERT INTO funded_policy_changes (actor, changed_at, observed_at, previous_policy, next_policy) VALUES (?, ?, ?, ?, ?)")
+          .run(actor, now, renewal.observedAtMs, JSON.stringify(current), JSON.stringify(next));
+      }
       db.prepare("UPDATE budget SET policy = ? WHERE id = 1").run(JSON.stringify(next));
       db.exec("COMMIT");
       result = { status: "renewed", previous: current, next };

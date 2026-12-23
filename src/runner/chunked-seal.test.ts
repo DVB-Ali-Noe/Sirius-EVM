@@ -179,7 +179,7 @@ test("le runner scelle un envoi en morceaux relu dans R2 et signe le même reçu
   const file = trainingCsv(9000);
   const ids = { datasetId: "dataset-chunked", uploadId: "upload-1" };
   const encryptor = await ChunkedUploadEncryptor.create({
-    recipientPublicKey: decodeBase64Url(datasetIngressPublicKey().publicKey),
+    recipient: { p256: decodeBase64Url(datasetIngressPublicKey().publicKey), mlkem768: decodeBase64Url(datasetIngressPublicKey().mlkemPublicKey!) },
     ids,
     plainBytes: file.length,
     chunkBytes: MERKLE_LEAF_BYTES,
@@ -248,7 +248,7 @@ test("un morceau manquant dans R2 fait échouer le scellement avec un refus clai
   const file = trainingCsv(4000);
   const ids = { datasetId: "dataset-missing", uploadId: "upload-1" };
   const encryptor = await ChunkedUploadEncryptor.create({
-    recipientPublicKey: decodeBase64Url(datasetIngressPublicKey().publicKey),
+    recipient: { p256: decodeBase64Url(datasetIngressPublicKey().publicKey), mlkem768: decodeBase64Url(datasetIngressPublicKey().mlkemPublicKey!) },
     ids,
     plainBytes: file.length,
     chunkBytes: MERKLE_LEAF_BYTES,

@@ -83,6 +83,15 @@ test("la liaison RA-TLS refuse l’amorçage et les pins divergents", async () =
   for (const field of ["certificateSha256", "masterKeyChainSha256", "ingressKeySha256"] as const) {
     await assert.rejects(verifyRunnerRaTlsBinding({ ...evidence, [field]: "cd".repeat(32) }, hash), /certificat|authentifiée/);
   }
+  // Clé ML-KEM épinglée : une enclave qui ne l'annonce pas, ou en annonce une autre, est refusée.
+  process.env.NEXT_PUBLIC_SIRIUS_INGRESS_MLKEM_SHA256 = hash;
+  try {
+    await verifyRunnerRaTlsBinding({ ...evidence, ingressMlkemSha256: hash }, hash);
+    await assert.rejects(verifyRunnerRaTlsBinding(evidence, hash), /ML-KEM non authentifiée/);
+    await assert.rejects(verifyRunnerRaTlsBinding({ ...evidence, ingressMlkemSha256: "cd".repeat(32) }, hash), /ML-KEM non authentifiée/);
+  } finally {
+    delete process.env.NEXT_PUBLIC_SIRIUS_INGRESS_MLKEM_SHA256;
+  }
   delete process.env.SIRIUS_LOCK_AUTHORIZER;
   await assert.rejects(verifyRunnerRaTlsBinding(evidence, hash), /identité/);
 });

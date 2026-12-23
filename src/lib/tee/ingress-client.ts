@@ -1,9 +1,11 @@
+import { MLKEM768_PUBLIC_KEY_BYTES, P256_PUBLIC_KEY_BYTES, encapsulateToIngress, type IngressRecipient } from "@/lib/crypto/hybrid-kem";
 import { isDemoDeployment } from "@/lib/deployment-mode";
 import {
   API_KEY_ID_PATTERN,
   API_KEY_INGRESS_INFO_PREFIX,
   API_KEY_SECRET_BYTES,
   DATASET_INGRESS_INFO_PREFIX,
+  INGRESS_ENVELOPE_FIELDS,
   MAX_DATASET_BYTES,
   type ApiKeySecretEnvelope,
   type DatasetIngressEnvelope,
@@ -34,8 +36,34 @@ function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** Vérifie l’origine et l’empreinte épinglée de la clé d’ingestion ; partagée avec l’envoi en morceaux. */
-export async function verifyIngressKey(ingressKey: DatasetIngressKey): Promise<Uint8Array<ArrayBuffer>> {
+/** Vrai quand ce déploiement épingle la clé ML-KEM de l'enclave : tout envoi est alors hybride, ou refusé. */
+export function quantumSafeUploads(): boolean {
+  return Boolean(process.env.NEXT_PUBLIC_SIRIUS_INGRESS_MLKEM_SHA256?.trim());
+}
+
+/**
+ * Clé ML-KEM-768 de l'enclave. Épinglée : elle est exigée et comparée, jamais de retour silencieux à
+ * P-256 seul. Pas encore épinglée (site déployé avant l'enclave, développement) : utilisée si elle est
+ * offerte, ce qui ne retire rien à P-256, mais le site n'affiche alors aucune protection quantique.
+ */
+async function verifyMlkemKey(value: string | undefined): Promise<Uint8Array<ArrayBuffer> | null> {
+  const expected = process.env.NEXT_PUBLIC_SIRIUS_INGRESS_MLKEM_SHA256?.trim().toLowerCase();
+  if (expected && !/^[0-9a-f]{64}$/.test(expected)) throw new Error("Empreinte de clé ML-KEM invalide");
+  if (value === undefined) {
+    if (expected) throw new Error("L’enclave ne propose pas la clé ML-KEM attendue");
+    return null;
+  }
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,2048}$/.test(value)) throw new Error("Clé ML-KEM invalide");
+  const publicKey = decodeBase64Url(value);
+  if (publicKey.length !== MLKEM768_PUBLIC_KEY_BYTES) throw new Error("Clé ML-KEM invalide");
+  if (expected && toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", publicKey))) !== expected) {
+    throw new Error("Clé ML-KEM non authentifiée");
+  }
+  return publicKey;
+}
+
+/** Vérifie l’origine et les empreintes épinglées des clés d’ingestion ; partagée avec l’envoi en morceaux. */
+export async function verifyIngressKey(ingressKey: DatasetIngressKey): Promise<IngressRecipient> {
   if (ingressKey.version !== 1) throw new Error("Version de clé d’ingestion incompatible");
   const expectedOrigin = process.env.NEXT_PUBLIC_SIRIUS_APP_ORIGIN?.trim() || globalThis.location?.origin;
   if (expectedOrigin && ingressKey.origin !== expectedOrigin) {
@@ -43,7 +71,7 @@ export async function verifyIngressKey(ingressKey: DatasetIngressKey): Promise<U
   }
 
   const publicKey = decodeBase64Url(ingressKey.publicKey);
-  if (publicKey.length !== 65 || publicKey[0] !== 4) throw new Error("Clé d’ingestion invalide");
+  if (publicKey.length !== P256_PUBLIC_KEY_BYTES || publicKey[0] !== 4) throw new Error("Clé d’ingestion invalide");
 
   const expectedFingerprint = process.env.NEXT_PUBLIC_SIRIUS_INGRESS_KEY_SHA256?.trim().toLowerCase();
   // L'épinglage authentifie un runner distant : il prouve que le navigateur chiffre
@@ -64,7 +92,7 @@ export async function verifyIngressKey(ingressKey: DatasetIngressKey): Promise<U
     const fingerprint = toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", publicKey)));
     if (fingerprint !== expectedFingerprint) throw new Error("Clé d’ingestion non authentifiée");
   }
-  return publicKey;
+  return { p256: publicKey, mlkem768: await verifyMlkemKey(ingressKey.mlkemPublicKey) };
 }
 
 export async function encryptDatasetForRunner(
@@ -78,29 +106,16 @@ export async function encryptDatasetForRunner(
   return sealForRunner(content, `${DATASET_INGRESS_INFO_PREFIX}${datasetId}`, datasetId, ingressKey);
 }
 
-/** ECDH P-256 éphémère avec la clé d'ingestion vérifiée, HKDF-SHA256 (`info`), AES-256-GCM sur `aad`. */
+/** Échange de clé (hybride si l'enclave l'offre) avec les clés d'ingestion vérifiées, HKDF-SHA256 (`info`), AES-256-GCM sur `aad`. */
 async function sealForRunner(
   content: BufferSource,
   info: string,
   aad: string,
   ingressKey: DatasetIngressKey,
 ): Promise<DatasetIngressEnvelope> {
-  const publicKey = await verifyIngressKey(ingressKey);
-
-  const runnerPublicKey = await crypto.subtle.importKey(
-    "raw",
-    publicKey,
-    { name: "ECDH", namedCurve: "P-256" },
-    false,
-    [],
-  );
-  const ephemeralKey = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
-  const sharedSecret = await crypto.subtle.deriveBits(
-    { name: "ECDH", public: runnerPublicKey },
-    ephemeralKey.privateKey,
-    256,
-  );
+  const { sharedSecret, ephemeralPublicKey, mlkemCiphertext } = await encapsulateToIngress(await verifyIngressKey(ingressKey));
   const hkdfKey = await crypto.subtle.importKey("raw", sharedSecret, "HKDF", false, ["deriveKey"]);
+  sharedSecret.fill(0);
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encryptionKey = await crypto.subtle.deriveKey(
@@ -120,15 +135,15 @@ async function sealForRunner(
     encryptionKey,
     content,
   );
-  const ephemeralPublicKey = await crypto.subtle.exportKey("raw", ephemeralKey.publicKey);
-
-  return {
-    version: 1,
-    ephemeralPublicKey: encodeBase64Url(new Uint8Array(ephemeralPublicKey)),
+  const body = {
+    ephemeralPublicKey: encodeBase64Url(ephemeralPublicKey),
     salt: encodeBase64Url(salt),
     iv: encodeBase64Url(iv),
     ciphertext: encodeBase64Url(new Uint8Array(ciphertext)),
   };
+  return mlkemCiphertext
+    ? { version: 2, mlkemCiphertext: encodeBase64Url(mlkemCiphertext), ...body }
+    : { version: 1, ...body };
 }
 
 /**
@@ -154,15 +169,10 @@ export async function encryptApiKeySecretForRunner(
 
 /**
  * Empreinte signée dans le grant `register-api-key` : SHA-256 hexadécimal du JSON de l'enveloppe,
- * clés dans l'ordre `version, ephemeralPublicKey, salt, iv, ciphertext` (même calcul dans l'enclave).
+ * clés dans l'ordre d'`INGRESS_ENVELOPE_FIELDS` (même calcul dans l'enclave).
  */
 export async function apiKeyEnvelopeSha256(envelope: ApiKeySecretEnvelope): Promise<string> {
-  const canonical = JSON.stringify({
-    version: envelope.version,
-    ephemeralPublicKey: envelope.ephemeralPublicKey,
-    salt: envelope.salt,
-    iv: envelope.iv,
-    ciphertext: envelope.ciphertext,
-  });
+  const values = envelope as unknown as Record<string, unknown>;
+  const canonical = JSON.stringify(Object.fromEntries(INGRESS_ENVELOPE_FIELDS[envelope.version].map((field) => [field, values[field]])));
   return toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(canonical))));
 }

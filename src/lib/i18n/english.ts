@@ -398,6 +398,8 @@ export const EN_MESSAGES: Record<string, string> = {
   "Le parcours complet": "The complete flow",
   "Le fair-exchange atomique": "Atomic fair exchange",
   "Cycle de vie de l'escrow": "Escrow lifecycle",
+  "Protection de l’envoi": "Upload protection",
+  "Résistant au quantique (P-256 + ML-KEM-768)": "Quantum-safe (P-256 + ML-KEM-768)",
   "Confidentialité : qui voit quoi": "Confidentiality: who sees what",
   "Custody : qui détient quoi": "Custody: who holds what",
   "Les contrats EVM": "EVM contracts",

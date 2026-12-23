@@ -34,7 +34,7 @@ function trainingCsv(rows: number, target: (i: number) => string = (i) => String
 /** Le fournisseur chiffre pour la vraie clé d'ingestion du runner, en morceaux de 64 Kio. */
 async function upload(file: Buffer, datasetId = "dataset-big") {
   const encryptor = await ChunkedUploadEncryptor.create({
-    recipientPublicKey: decodeBase64Url(datasetIngressPublicKey().publicKey),
+    recipient: { p256: decodeBase64Url(datasetIngressPublicKey().publicKey), mlkem768: decodeBase64Url(datasetIngressPublicKey().mlkemPublicKey!) },
     ids: { datasetId, uploadId: "upload-1" },
     plainBytes: file.length,
     chunkBytes: MERKLE_LEAF_BYTES,

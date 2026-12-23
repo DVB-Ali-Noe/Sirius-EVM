@@ -113,6 +113,7 @@ async function main() {
   console.log(`SIRIUS_EXPECTED_COMPOSE_HASH=${evidence.composeHash.toLowerCase()}`);
   console.log(`SIRIUS_EXPECTED_MASTER_KEY_CHAIN_SHA256=${evidence.masterKeyChainSha256.toLowerCase()}`);
   console.log(`NEXT_PUBLIC_SIRIUS_INGRESS_KEY_SHA256=${evidence.ingressKeySha256.toLowerCase()}`);
+  if (evidence.ingressMlkemSha256) console.log(`NEXT_PUBLIC_SIRIUS_INGRESS_MLKEM_SHA256=${evidence.ingressMlkemSha256.toLowerCase()}`);
   console.log(`SIRIUS_LOCK_AUTHORIZER=${evidence.settlementAddress}`);
   console.log(`RUNNER_DEPLOYMENT_ID=phala:${evidence.ingressKeySha256.toLowerCase()}`);
   if (evidence.bootstrapOnly) console.log("Amorçage uniquement : déployer les contrats, activer la même CVM, puis recapturer les mesures.");

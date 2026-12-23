@@ -67,7 +67,8 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.131.0",
     "@modelcontextprotocol/server": "2.3.0",
-    "@phala/dcap-qvl": "^0.5.2",
+    "@noble/post-quantum": "0.8.0",
+    "@phala/dcap-qvl": "^0.5.5",
     "@phala/dstack-sdk": "0.5.8",
     "@prisma/adapter-better-sqlite3": "^7.10.1",
     "@prisma/adapter-pg": "^7.10.1",

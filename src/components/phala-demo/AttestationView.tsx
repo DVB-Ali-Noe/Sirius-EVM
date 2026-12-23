@@ -23,6 +23,7 @@ export interface AttestationViewProps {
   release: ReleaseView;
   certificateSha256: string;
   ingressKeySha256: string;
+  ingressMlkemSha256?: string;
   masterKeyChainSha256: string;
   settlementAddress: string;
 }
@@ -213,6 +214,11 @@ export function AttestationView(props: AttestationViewProps) {
             <Value label="Ingestion key (SHA-256)" note="Public key your browser encrypts the CSV for.">
               {props.ingressKeySha256}
             </Value>
+            {props.ingressMlkemSha256 && (
+              <Value label="Post-quantum ingestion key (SHA-256)" note="ML-KEM-768 public key, combined with the key above.">
+                {props.ingressMlkemSha256}
+              </Value>
+            )}
             <Value label="Settlement signer" note="Also equal to the lock authorizer of the escrow contract on-chain.">
               {props.settlementAddress}
             </Value>

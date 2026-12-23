@@ -1,15 +1,15 @@
-import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, test, type Page, type Request, type Route } from "playwright/test";
 import { USDC_DECIMALS } from "@/lib/evm/usdc";
+import { mockIngressKey } from "./helpers/ingress-key";
 import { mockSigningWallet, walletAddress } from "./helpers/wallet";
 
 /**
  * Publication en deux étapes (docs/passage-mainnet/07-upload.md), API simulée.
  *
  * Le wallet signe réellement le challenge d'authentification (délégation runner comprise) ;
- * le fichier est réellement chiffré dans le navigateur pour une clé P-256 générée par le
- * test. Aucun appel n'atteint la base, l'enclave ni la chaîne.
+ * le fichier est réellement chiffré dans le navigateur pour les clés P-256 et ML-KEM-768
+ * du test. Aucun appel n'atteint la base, l'enclave ni la chaîne.
  */
 
 const EXAMPLE = readFileSync("public/examples/classification/credit-default-train.csv");
@@ -18,12 +18,6 @@ const DATASET_ID = "cmg2upload0000000000001";
 function usdc(amount: string): string {
   const [whole, fraction = ""] = amount.split(".");
   return (BigInt(whole) * BigInt(10) ** BigInt(USDC_DECIMALS) + BigInt(fraction.padEnd(USDC_DECIMALS, "0") || "0")).toString();
-}
-
-/** Point public P-256 non compressé (65 octets, préfixe 0x04), tel que `encryptDatasetForRunner` l'attend. */
-function ingressPublicKey(): string {
-  const { publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  return publicKey.export({ type: "spki", format: "der" }).subarray(-65).toString("base64url");
 }
 
 function csv(rows: number, target: (row: number) => string): string {
@@ -57,7 +51,7 @@ async function mockPublicationApi(page: Page, options: { challengeDays?: number 
           status: 201,
           json: {
             datasetId: DATASET_ID,
-            ingressKey: { version: 1, publicKey: ingressPublicKey(), origin: new URL(request.url()).origin },
+            ingressKey: mockIngressKey(new URL(request.url()).origin),
             priceUsdcAtomic: usdc("12.5"),
             challengeDays: options.challengeDays ?? 3,
             maxRentalDays: 60,
@@ -182,6 +176,8 @@ test("publie en deux étapes : contrôle, sécurisation, prix décomposé, conse
   const consent = page.getByRole("checkbox", { name: /Allow Sirius to use this dataset, inside the enclave only/ });
   await expect(consent).not.toBeChecked();
   await consent.check();
+  await expect(page.getByTestId("quantum-safe")).toContainText("Quantum-safe (P-256 + ML-KEM-768)");
+  if (process.env.SHOT_DIR) await page.getByTestId("quantum-safe").locator("..").screenshot({ path: `${process.env.SHOT_DIR}/quantum-safe.png` });
 
   await page.getByRole("button", { name: "Publish the dataset" }).click();
   await expect(page).toHaveURL(/\/datasets$/, { timeout: 20_000 });
@@ -202,7 +198,8 @@ test("publie en deux étapes : contrôle, sécurisation, prix décomposé, conse
   expect(captured.upload).not.toBeNull();
   expect(captured.upload?.headers()["x-sirius-runner-grant"]).toBeTruthy();
   const envelope = (captured.upload?.postDataJSON() as { envelope: Record<string, string> }).envelope;
-  expect(envelope.version).toBe(1);
+  expect(envelope.version, "envoi hybride P-256 + ML-KEM-768").toBe(2);
+  expect(Buffer.from(envelope.mlkemCiphertext, "base64url")).toHaveLength(1088);
   expect(envelope.ciphertext.length).toBeGreaterThan(EXAMPLE.byteLength);
   expect(envelope.ciphertext).not.toContain(EXAMPLE.toString("utf8").slice(0, 20));
   expect(captured.listed).toBe(true);

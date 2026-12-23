@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { initializeRunnerVolume, RUNNER_VOLUME_NETWORKS } from "./initialize-runner-volume";
 import { updateRunnerBillingPolicy } from "./update-runner-billing-policy";
-import { BudgetLedger, renewSponsoredBudgetPolicy } from "../src/lib/runner/budget-ledger";
+import { BudgetLedger, renewBudgetPolicy } from "../src/lib/runner/budget-ledger";
 
 const profile = { computeAmount: "1000", maxFailureFee: "100", executionRateAtomicPerMs: "1", maxExecutionMs: 1000 };
 const testnet = RUNNER_VOLUME_NETWORKS.testnet;
@@ -140,7 +140,7 @@ test("la validité est bornée par le registre budgétaire réel, pas par la cop
   const { budget, withTrees, directory } = installedVolume(t, true);
   const later = budget.validUntil + 86_400_000;
   assert.throws(() => updateRunnerBillingPolicy(directory, json({ ...withTrees, validUntil: later }), testnet), /survivre/);
-  renewSponsoredBudgetPolicy(join(directory, "ledger.sqlite"), budget.chainId, budget.wallet, { validUntil: later, observedAtMs: Date.now() }, "test");
+  renewBudgetPolicy(join(directory, "ledger.sqlite"), budget.chainId, budget.wallet, { validUntil: later, observedAtMs: Date.now() }, "test");
   updateRunnerBillingPolicy(directory, json({ ...withTrees, validUntil: later }), testnet);
   assert.equal(read(directory).validUntil, later);
   assert.equal(JSON.parse(readFileSync(join(directory, "budget-policy.json"), "utf8")).validUntil, budget.validUntil, "copie d'installation non relue");

@@ -1,10 +1,10 @@
 // N4 — page Train : catalogue retiré, self training réservé à l'équipe, états des emprunts,
 // ré-entraînement et remboursement des échecs. L'API est simulée : aucun appel n'atteint la base.
-import { generateKeyPairSync } from "node:crypto";
 import { expect, test, type Page, type Route } from "playwright/test";
 import { privateKeyToAccount } from "viem/accounts";
 import { encodeAbiParameters, toFunctionSelector, type Hex } from "viem";
 import { quoteAuthorizationTypedData, type ComputeQuote } from "@/lib/billing/quote";
+import { mockIngressKey } from "./helpers/ingress-key";
 import { mockSigningWallet, walletAddress } from "./helpers/wallet";
 
 declare global {
@@ -332,11 +332,6 @@ test("API : enclave en démarrage expliquée par étapes ; animation coupée sou
   await expect.poll(() => spinner.evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
 });
 
-function ingressPublicKey(): string {
-  const { publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  return publicKey.export({ type: "spki", format: "der" }).subarray(-65).toString("base64url");
-}
-
 async function signIn(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
@@ -368,7 +363,7 @@ test("API : créer une clé (enclave qui démarre puis scellement), secret affic
               json: { error: { code: "enclave_starting", message: "L’enclave démarre" }, code: "enclave_starting", status: "starting", retryAfterSeconds: 2 },
             });
           }
-          return route.fulfill({ json: { ingressKey: { version: 1, publicKey: ingressPublicKey(), origin: new URL(request.url()).origin } } });
+          return route.fulfill({ json: { ingressKey: mockIngressKey(new URL(request.url()).origin) } });
         }
         posts.push(body);
         const created = { keyId: body.keyId, name: body.name, createdAt: new Date().toISOString(), revokedAt: null, lastUsedAt: null, calls30d: 0 };
@@ -409,7 +404,7 @@ test("API : créer une clé (enclave qui démarre puis scellement), secret affic
   expect(posts).toHaveLength(1);
   expect(posts[0].keyId).toBe(keyId);
   expect(posts[0].name).toBe("production server");
-  expect(Object.keys(posts[0].envelope as object).sort()).toEqual(["ciphertext", "ephemeralPublicKey", "iv", "salt", "version"]);
+  expect(Object.keys(posts[0].envelope as object).sort()).toEqual(["ciphertext", "ephemeralPublicKey", "iv", "mlkemCiphertext", "salt", "version"]);
   expect((posts[0].authorization as { payload: { operation: string; loanId: string } }).payload).toMatchObject({ operation: "register-api-key", loanId: LOAN });
   // Le secret ne part jamais en clair : seulement chiffré pour l'enclave.
   expect(JSON.stringify(posts[0])).not.toContain(plain);

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
+import { mlkemKeyPair } from "@/lib/crypto/hybrid-kem";
 import { buildMerkleTree } from "@/lib/crypto/merkle";
 import {
   ChunkedUploadEncryptor,
   MAX_CHUNKED_DATASET_BYTES,
   MERKLE_LEAF_BYTES,
+  canonicalManifestJson,
   UPLOAD_CHUNK_BYTES,
   chunkCountFor,
   decodeBase64Url,
@@ -44,7 +46,7 @@ function slice(file: Buffer, index: number, chunkBytes: number): Uint8Array<Arra
 }
 
 async function encryptFile(file: Buffer, publicKey: Uint8Array<ArrayBuffer>, chunkBytes: number, order?: number[]) {
-  const encryptor = await ChunkedUploadEncryptor.create({ recipientPublicKey: publicKey, ids, plainBytes: file.length, chunkBytes });
+  const encryptor = await ChunkedUploadEncryptor.create({ recipient: { p256: publicKey, mlkem768: null }, ids, plainBytes: file.length, chunkBytes });
   const objects: EncryptedChunk[] = [];
   for (const index of order ?? [...Array(encryptor.chunkCount).keys()]) {
     objects[index] = await encryptor.encrypt(index, slice(file, index, chunkBytes));
@@ -169,17 +171,51 @@ test("les tailles hors bornes et les envois incomplets sont refusés", async () 
   assert.equal(chunkCountFor(MAX_CHUNKED_DATASET_BYTES), 128);
   assert.throws(() => chunkCountFor(10, MERKLE_LEAF_BYTES + 1), /Taille de morceau invalide/);
   await assert.rejects(
-    ChunkedUploadEncryptor.create({ recipientPublicKey: publicKey.slice(1), ids, plainBytes: 10 }),
+    ChunkedUploadEncryptor.create({ recipient: { p256: publicKey.slice(1), mlkem768: null }, ids, plainBytes: 10 }),
     /Clé d'ingestion invalide/,
   );
   await assert.rejects(
-    ChunkedUploadEncryptor.create({ recipientPublicKey: publicKey, ids: { ...ids, uploadId: "../x" }, plainBytes: 10 }),
+    ChunkedUploadEncryptor.create({ recipient: { p256: publicKey, mlkem768: null }, ids: { ...ids, uploadId: "../x" }, plainBytes: 10 }),
     /Identifiant d'envoi invalide/,
   );
 
-  const encryptor = await ChunkedUploadEncryptor.create({ recipientPublicKey: publicKey, ids, plainBytes: chunkBytes + 1, chunkBytes });
+  const encryptor = await ChunkedUploadEncryptor.create({ recipient: { p256: publicKey, mlkem768: null }, ids, plainBytes: chunkBytes + 1, chunkBytes });
   await assert.rejects(encryptor.encrypt(1, new Uint8Array(2)), /Taille de morceau inattendue/);
   await assert.rejects(encryptor.encrypt(2, new Uint8Array(1)), /Indice de morceau invalide/);
   await encryptor.encrypt(0, new Uint8Array(chunkBytes));
   await assert.rejects(encryptor.manifest(), /Morceau 1 pas encore chiffré/);
+});
+
+test("un manifeste v1 garde exactement le même JSON : les références déjà publiées restent valables", () => {
+  const sha = "ab".repeat(32);
+  const manifest: ChunkedUploadManifest = {
+    version: 1, datasetId: "d", uploadId: "u", key: { version: 1, ephemeralPublicKey: "E", salt: "S" },
+    plainBytes: 3, chunkBytes: MERKLE_LEAF_BYTES, chunkCount: 1, chunks: [{ index: 0, plainBytes: 3, sha256: sha }],
+    plaintextRoot: sha, ciphertextRoot: sha,
+  };
+  assert.equal(canonicalManifestJson(manifest),
+    `{"version":1,"datasetId":"d","uploadId":"u","key":{"version":1,"ephemeralPublicKey":"E","salt":"S"},"plainBytes":3,"chunkBytes":65536,"chunkCount":1,"chunks":[{"index":0,"plainBytes":3,"sha256":"${sha}"}],"plaintextRoot":"${sha}","ciphertextRoot":"${sha}"}`);
+});
+
+test("un envoi hybride donne un manifeste v2 relu à l'identique, et refuse toute version mélangée", async () => {
+  const { publicKey } = await recipient();
+  const mlkem768 = mlkemKeyPair(new Uint8Array(64).fill(3)).publicKey;
+  const encryptor = await ChunkedUploadEncryptor.create({ recipient: { p256: publicKey, mlkem768 }, ids, plainBytes: 5 });
+  await encryptor.encrypt(0, new Uint8Array(5));
+  const manifest = await encryptor.manifest();
+  assert.equal(manifest.version, 2);
+  assert.deepEqual(await parseChunkedUploadManifest(JSON.parse(JSON.stringify(manifest))), manifest);
+  const { key } = manifest;
+  assert.ok(key.version === 2);
+  const other = `${key.mlkemCiphertext.startsWith("A") ? "B" : "A"}${key.mlkemCiphertext.slice(1)}`;
+  assert.notEqual(await manifestSha256({ ...manifest, key: { ...key, mlkemCiphertext: other } }), await manifestSha256(manifest));
+  const { mlkemCiphertext, ...withoutMlkem } = key;
+  for (const bad of [
+    { ...manifest, version: 1 },
+    { ...manifest, key: { ...key, version: 1 } },
+    { ...manifest, version: 1, key: { ...key, version: 1 } },
+    { ...manifest, key: withoutMlkem },
+    { ...manifest, key: { ...key, mlkemCiphertext: mlkemCiphertext.slice(4) } },
+    { ...manifest, version: 3, key: { ...key, version: 3 } },
+  ]) await assert.rejects(parseChunkedUploadManifest(bad), /version|clé d'envoi/);
 });

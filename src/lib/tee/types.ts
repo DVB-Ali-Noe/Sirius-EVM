@@ -43,6 +43,8 @@ export interface LoanExecutionAttestation extends Attestation {
 export interface RunnerRaTlsEvidence extends TdxEvidence {
   certificateSha256: string;
   ingressKeySha256: string;
+  /** Clé ML-KEM-768 d'ingestion ; absente d'une enclave antérieure à l'échange hybride. */
+  ingressMlkemSha256?: string;
   masterKeyChainSha256: string;
   settlementAddress: string;
   bootstrapOnly: boolean;
