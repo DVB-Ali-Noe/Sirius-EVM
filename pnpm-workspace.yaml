@@ -53,7 +53,7 @@ overrides:
   '@prisma/config>deepmerge-ts': '8.0.0'
   '@nomicfoundation/hardhat-verify>undici': '6.29.1'
   # eth-gas-reporter (outillage Hardhat de développement) embarque axios sous avis high.
-  'axios@>=1 <1.21.0': '1.21.1'
+  'axios@>=1 <1.22.0': '1.22.0'
   # Déni de service par offsets de sections indexées (GHSA-68fv-2mgg-jv7q), atteint via postcss.
   'source-map-js@>=1 <1.2.2': '1.2.2'
   # Avis du 7 octobre 2026 : librsvg via sharp (GHSA-wq5f-xc86-pv6w) et pbkdf2 (GHSA-477h-4r7f-fvrx).
