@@ -46,7 +46,7 @@ interface Sealed {
 async function sealed(file: Buffer, datasetId = "big-dataset", chunkBytes = MERKLE_LEAF_BYTES): Promise<Sealed> {
   const ids = { datasetId, uploadId: "upload-1" };
   const encryptor = await ChunkedUploadEncryptor.create({
-    recipientPublicKey: decodeBase64Url(datasetIngressPublicKey().publicKey),
+    recipient: { p256: decodeBase64Url(datasetIngressPublicKey().publicKey), mlkem768: decodeBase64Url(datasetIngressPublicKey().mlkemPublicKey!) },
     ids,
     plainBytes: file.length,
     chunkBytes,

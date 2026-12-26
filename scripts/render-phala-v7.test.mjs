@@ -109,6 +109,24 @@ test("la prolongation du budget vise le seul volume de démonstration et précè
     { "renew-budget-policy": { condition: "service_completed_successfully", required: true } });
 });
 
+test("la prolongation d'un budget financé précède le tarif, sans viser le volume de démonstration", () => {
+  const origin = "https://sirius-data.tech";
+  assert.throws(() => renderPhalaV7("renewal", image), /Origine/);
+  for (const mode of ["budget", "renewal"]) {
+    const model = renderPhalaV7(mode, image, origin);
+    const renew = model.services["renew-budget-policy"];
+    assert.equal(renew.image, image);
+    assert.equal(renew.restart, "no");
+    assert.equal(renew.network_mode, "none");
+    assert.ok(renew.volumes.every((volume) => volume.source === "runner_budget"));
+    assert.equal(model.volumes.runner_budget.name, undefined, "volume persistant de la CVM");
+    assert.equal(model.services.runner.environment.RUNNER_BOOTSTRAP_ONLY, "true");
+    assert.equal(Object.hasOwn(model.services, "update-billing-policy"), mode === "renewal");
+  }
+  assert.deepEqual(renderPhalaV7("renewal", image, origin).services["update-billing-policy"].depends_on,
+    { "renew-budget-policy": { condition: "service_completed_successfully", required: true } });
+});
+
 test("l'interrupteur des profils facultatifs est écrit en clair dans le seul Compose actif", () => {
   assert.deepEqual(OPT_IN_MODELS, Object.values(MODEL_REGISTRY).filter((model) => model.optIn).map((model) => model.id));
   const demo = renderPhalaV7("demo-active", image, undefined, "gradient_boosted_trees");

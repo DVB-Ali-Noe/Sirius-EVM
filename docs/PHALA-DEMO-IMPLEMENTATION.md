@@ -692,7 +692,7 @@ Relecture par deux agents (sécurité/opérations, exactitude) :
 
 ### Arbres boostés, corrections après relecture de la #116 — après, 19 octobre 2026
 
-- **Prolongation du budget** : `renewSponsoredBudgetPolicy` et `scripts/renew-runner-budget-policy.ts`, modes `demo-budget` et `demo-renewal` (tarif enchaîné après succès). Une transaction SQLite dans `ledger.sqlite` ; seuls `validUntil` et `sponsored.observedAtMs` changent ; historique dans `sponsored_policy_changes` ; rejeu sans effet.
+- **Prolongation du budget** : `renewBudgetPolicy` et `scripts/renew-runner-budget-policy.ts`, modes `demo-budget` et `demo-renewal` (tarif enchaîné après succès). Une transaction SQLite dans `ledger.sqlite` ; seuls `validUntil` et `sponsored.observedAtMs` changent ; historique dans `sponsored_policy_changes` ; rejeu sans effet.
 - **Fenêtre de devis** : `canQuote` intègre 3 jours + 300 s ; le rapport expose `quotesUntilMs` et `quoteWindowClosed` ; la supervision lève `quote-window-closed`.
 - **Simulation** : `contracts/scripts/deploy-estimate.ts` estime l'escrow contre un registre déjà déployé (`SIRIUS_DEPLOY_ESTIMATE_DATASETS`). Sortie réelle en lecture seule : 3 731 970 gas, 0,0000373197 ETH.
 - **Tarif** :

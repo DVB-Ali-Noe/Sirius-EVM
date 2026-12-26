@@ -9,15 +9,38 @@ export const DATASET_INGRESS_INFO_PREFIX = "sirius-dataset-ingress-v1:";
 export interface DatasetIngressKey {
   version: 1;
   publicKey: string;
+  /** Clé ML-KEM-768 de l'échange hybride ; absente d'une enclave antérieure. */
+  mlkemPublicKey?: string;
   origin: string;
 }
 
-export interface DatasetIngressEnvelope {
-  version: 1;
+interface IngressEnvelopeBody {
   ephemeralPublicKey: string;
   salt: string;
   iv: string;
   ciphertext: string;
+}
+
+/** Version 1 : ECDH P-256 seul. Version 2 : hybride P-256 + ML-KEM-768 (`@/lib/crypto/hybrid-kem`). */
+export type DatasetIngressEnvelope =
+  | (IngressEnvelopeBody & { version: 1 })
+  | (IngressEnvelopeBody & { version: 2; mlkemCiphertext: string });
+
+/** Champs exacts par version, dans l'ordre du JSON canonique signé pour un secret de clé API. */
+export const INGRESS_ENVELOPE_FIELDS = {
+  1: ["version", "ephemeralPublicKey", "salt", "iv", "ciphertext"],
+  2: ["version", "ephemeralPublicKey", "mlkemCiphertext", "salt", "iv", "ciphertext"],
+} as const;
+
+/** Enveloppe aux champs exacts de sa version, tous en texte ; `null` si la forme ne convient pas. */
+export function exactIngressEnvelope(value: unknown): DatasetIngressEnvelope | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const envelope = value as Record<string, unknown>;
+  if (envelope.version !== 1 && envelope.version !== 2) return null;
+  const fields: readonly string[] = INGRESS_ENVELOPE_FIELDS[envelope.version];
+  if (Object.keys(envelope).length !== fields.length
+    || fields.slice(1).some((field) => !Object.hasOwn(envelope, field) || typeof envelope[field] !== "string")) return null;
+  return Object.fromEntries(fields.map((field) => [field, envelope[field]])) as unknown as DatasetIngressEnvelope;
 }
 
 /**

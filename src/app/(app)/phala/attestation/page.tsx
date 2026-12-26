@@ -27,6 +27,7 @@ export default async function PhalaAttestationPage() {
       release={release}
       certificateSha256={evidence.certificateSha256.toLowerCase()}
       ingressKeySha256={evidence.ingressKeySha256.toLowerCase()}
+      ingressMlkemSha256={evidence.ingressMlkemSha256?.toLowerCase()}
       masterKeyChainSha256={evidence.masterKeyChainSha256.toLowerCase()}
       settlementAddress={evidence.settlementAddress}
     />

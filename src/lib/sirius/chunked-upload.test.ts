@@ -148,7 +148,7 @@ function harness(sizeBytes = 200_000) {
 async function manifestFor(uploadId: string, sizeBytes: number) {
   const recipient = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
   const encryptor = await ChunkedUploadEncryptor.create({
-    recipientPublicKey: new Uint8Array(await crypto.subtle.exportKey("raw", recipient.publicKey)),
+    recipient: { p256: new Uint8Array(await crypto.subtle.exportKey("raw", recipient.publicKey)), mlkem768: null },
     ids: { datasetId: "ds1", uploadId },
     plainBytes: sizeBytes,
     chunkBytes: CHUNK,

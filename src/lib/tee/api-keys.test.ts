@@ -54,8 +54,8 @@ test("le secret d'une clé API est chiffré pour l'enclave et lié à son identi
   assert.throws(() => decryptApiKeySecret(keyId, datasetEnvelope), /Enveloppe de clé API invalide/);
   await assert.rejects(encryptApiKeySecretForRunner("court", keyId, datasetIngressPublicKey()), /Secret de clé API invalide/);
   // Empreinte signée dans le grant : même calcul dans le navigateur et dans l'enclave, ordre des clés compris.
-  const reordered = { ciphertext: envelope.ciphertext, iv: envelope.iv, salt: envelope.salt,
-    ephemeralPublicKey: envelope.ephemeralPublicKey, version: envelope.version };
+  const reordered = Object.fromEntries(Object.entries(envelope).reverse()) as unknown as typeof envelope;
+  assert.equal(envelope.version, 2, "secret de clé API envoyé en hybride P-256 + ML-KEM-768");
   assert.equal(await apiKeyEnvelopeSha256(envelope), apiKeyEnvelopeDigest(envelope));
   assert.equal(apiKeyEnvelopeDigest(reordered), apiKeyEnvelopeDigest(envelope));
   assert.match(apiKeyEnvelopeDigest(envelope), /^[0-9a-f]{64}$/);
